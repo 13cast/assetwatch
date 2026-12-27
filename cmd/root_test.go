@@ -24,6 +24,9 @@ func TestRootCommand(t *testing.T) {
 	if flag := auditCmd.Flags().Lookup("baseline"); flag == nil {
 		t.Error("expected --baseline flag to exist")
 	}
+	if flag := auditCmd.Flags().Lookup("alive"); flag == nil {
+		t.Error("expected --alive flag to exist")
+	}
 
 	workersFlag := auditCmd.Flags().Lookup("workers")
 	if workersFlag == nil || workersFlag.DefValue != "10" {

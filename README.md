@@ -6,7 +6,7 @@ CLI tool in Go for passive subdomain discovery, HTTP security header auditing, a
 
 ## Features
 
-- Passive subdomain enumeration via [crt.sh](https://crt.sh) Certificate Transparency logs (with retry/fallback handling)
+- Passive subdomain enumeration via [crt.sh](https://crt.sh) Certificate Transparency logs (with retries and HackerTarget fallback)
 - Concurrent HTTP/HTTPS probing with configurable worker pool and timeouts
 - Security header checks (`Strict-Transport-Security`, `Content-Security-Policy`, `X-Frame-Options`, `X-Content-Type-Options`)
 - TLS certificate validation and days-to-expiry reporting
@@ -59,6 +59,7 @@ assetwatch audit -d example.com \
 | `--baseline` | | Previous JSON report to compare against |
 | `--fail-on-change` | `false` | Exit with code 1 if any changes are detected |
 | `--fail-on-regression` | `false` | Exit with code 1 if security/availability regressions are detected |
+| `--alive` | `false` | Only include reachable hosts in the output |
 | `-v, --verbose` | `false` | Print progress logs to stderr |
 
 ### Compare two saved reports

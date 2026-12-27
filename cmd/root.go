@@ -27,6 +27,7 @@ var (
 	flagJSON             string
 	flagCSV              string
 	flagVerbose          bool
+	flagAlive            bool
 	flagBaseline         string
 	flagFailOnChange     bool
 	flagFailOnRegression bool
@@ -67,6 +68,7 @@ func init() {
 	auditCmd.Flags().StringVar(&flagJSON, "json", "", "Path to save the JSON report (e.g. report.json)")
 	auditCmd.Flags().StringVar(&flagCSV, "csv", "", "Path to save the CSV report (e.g. report.csv)")
 	auditCmd.Flags().BoolVarP(&flagVerbose, "verbose", "v", false, "Print verbose progress to stderr")
+	auditCmd.Flags().BoolVar(&flagAlive, "alive", false, "Only include reachable hosts in the output")
 	auditCmd.Flags().StringVar(&flagBaseline, "baseline", "", "Path to previous JSON report to compare against")
 	auditCmd.Flags().BoolVar(&flagFailOnChange, "fail-on-change", false, "Exit with code 1 if any changes are detected against baseline")
 	auditCmd.Flags().BoolVar(&flagFailOnRegression, "fail-on-regression", false, "Exit with code 1 if security or availability regressions are detected")
@@ -111,12 +113,13 @@ func runAudit(cmd *cobra.Command, _ []string) error {
 	}
 
 	cfg := orchestrator.Config{
-		Domain:  domain,
-		Workers: flagWorkers,
-		Timeout: flagTimeout,
-		JSONOut: flagJSON,
-		CSVOut:  flagCSV,
-		Verbose: flagVerbose,
+		Domain:    domain,
+		Workers:   flagWorkers,
+		Timeout:   flagTimeout,
+		JSONOut:   flagJSON,
+		CSVOut:    flagCSV,
+		Verbose:   flagVerbose,
+		AliveOnly: flagAlive,
 	}
 
 	ctx := cmd.Context()

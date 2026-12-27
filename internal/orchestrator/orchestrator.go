@@ -17,12 +17,13 @@ import (
 
 // Config carries all runtime parameters for an audit run.
 type Config struct {
-	Domain  string
-	Workers int
-	Timeout time.Duration
-	JSONOut string
-	CSVOut  string
-	Verbose bool
+	Domain    string
+	Workers   int
+	Timeout   time.Duration
+	JSONOut   string
+	CSVOut    string
+	Verbose   bool
+	AliveOnly bool
 }
 
 // Run executes the complete audit pipeline:
@@ -73,6 +74,16 @@ func Run(ctx context.Context, cfg Config) (*reporter.Report, error) {
 	})
 
 	auditResults := inspector.InspectBatch(ctx, targets)
+
+	if cfg.AliveOnly {
+		filtered := auditResults[:0]
+		for _, r := range auditResults {
+			if r.Reachable {
+				filtered = append(filtered, r)
+			}
+		}
+		auditResults = filtered
+	}
 
 	// Step 3: Build Report & Exporters
 	logf("[3/3] Generating audit report...")
