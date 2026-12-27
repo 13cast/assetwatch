@@ -39,6 +39,7 @@ type Result struct {
 // Enumerator carries the HTTP client and options used for all crt.sh requests.
 type Enumerator struct {
 	client  *http.Client
+	baseURL string
 	verbose bool
 	logf    func(format string, args ...any)
 }
@@ -50,6 +51,13 @@ type Option func(*Enumerator)
 func WithTimeout(d time.Duration) Option {
 	return func(e *Enumerator) {
 		e.client.Timeout = d
+	}
+}
+
+// WithBaseURL overrides the crt.sh base URL (useful for testing or mirrors).
+func WithBaseURL(u string) Option {
+	return func(e *Enumerator) {
+		e.baseURL = strings.TrimRight(u, "/")
 	}
 }
 
@@ -68,7 +76,8 @@ func New(opts ...Option) *Enumerator {
 		client: &http.Client{
 			Timeout: defaultTimeout,
 		},
-		logf: func(string, ...any) {},
+		baseURL: crtShBaseURL,
+		logf:    func(string, ...any) {},
 	}
 	for _, o := range opts {
 		o(e)
@@ -113,8 +122,8 @@ func (e *Enumerator) Enumerate(ctx context.Context, rootDomain string) (*Result,
 // fetchWithRetry tries wildcard query first, then direct root query with backoff.
 func (e *Enumerator) fetchWithRetry(ctx context.Context, domain string) ([]crtShEntry, error) {
 	queries := []string{
-		fmt.Sprintf(apiQueryFmt, crtShBaseURL, url.PathEscape(domain)),
-		fmt.Sprintf(apiQueryAlt, crtShBaseURL, url.PathEscape(domain)),
+		fmt.Sprintf(apiQueryFmt, e.baseURL, url.PathEscape(domain)),
+		fmt.Sprintf(apiQueryAlt, e.baseURL, url.PathEscape(domain)),
 	}
 
 	var lastErr error

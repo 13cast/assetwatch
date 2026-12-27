@@ -1,23 +1,25 @@
 # AssetWatch
 
-**AssetWatch** is a fast, modular CLI tool for web asset inventory and domain configuration monitoring, written in Go.
+CLI tool in Go for passive subdomain discovery, HTTP security header auditing, and TLS certificate monitoring.
 
 ## Features
 
-- **Passive Subdomain Discovery** — queries the [crt.sh](https://crt.sh) Certificate Transparency log aggregator to enumerate subdomains without sending a single packet to the target.
-- **Parallel HTTP Inspection** — concurrent goroutine workers probe each subdomain for reachability, HTTP status codes, and security headers.
-- **Security Header Audit** — checks for `Strict-Transport-Security`, `Content-Security-Policy`, and `X-Frame-Options`.
-- **TLS Certificate Monitoring** — validates certificate chains and reports days until expiry.
-- **Tech Detection** — fingerprints technologies from HTTP response headers and HTML meta tags.
-- **Rich Reporting** — formatted terminal table, JSON export, and CSV export.
+- Passive subdomain enumeration via [crt.sh](https://crt.sh) Certificate Transparency logs (with retry/fallback handling)
+- Concurrent HTTP/HTTPS probing with configurable worker pool and timeouts
+- Security header checks (`Strict-Transport-Security`, `Content-Security-Policy`, `X-Frame-Options`, `X-Content-Type-Options`)
+- TLS certificate validation and days-to-expiry reporting
+- Basic technology fingerprinting from response headers, cookies, and HTML meta tags
+- Terminal table, JSON, and CSV output
 
 ## Installation
 
-### Prerequisites
+Requires Go 1.22+.
 
-- Go 1.22 or later
+```bash
+go install github.com/13cast/assetwatch@latest
+```
 
-### Build from source
+Or build from source:
 
 ```bash
 git clone https://github.com/13cast/assetwatch.git
@@ -25,28 +27,20 @@ cd assetwatch
 go build -o assetwatch .
 ```
 
-### Install directly
-
-```bash
-go install github.com/13cast/assetwatch@latest
-```
-
 ## Usage
-
-### Basic audit
 
 ```bash
 assetwatch audit -d example.com
 ```
 
-### Full options
+With custom concurrency and report export:
 
 ```bash
 assetwatch audit -d example.com \
   --workers 20 \
   --timeout 10s \
   --json report.json \
-  --csv  report.csv \
+  --csv report.csv \
   --verbose
 ```
 
@@ -59,75 +53,40 @@ assetwatch audit -d example.com \
 | `--timeout` | `8s` | Per-host HTTP request timeout |
 | `--json` | | Save JSON report to this path |
 | `--csv` | | Save CSV report to this path |
-| `-v, --verbose` | `false` | Print verbose progress to stderr |
+| `-v, --verbose` | `false` | Print progress logs to stderr |
 
 ## Example output
 
-```
-Host                   Status  HSTS  CSP  XFO  TLS Days  Tech
-----                   ------  ----  ---  ---  --------  ----
-example.com            200     ✓     ✓    ✓    312       nginx, Bootstrap
-www.example.com        200     ✓     ✗    ✓    312       nginx
-mail.example.com       301     ✗     ✗    ✗    98        Apache
-legacy.example.com     UNREACHABLE  ✗  ✗  ✗   0
+```text
+AUDIT REPORT: example.com (4 hosts discovered, 3 active)
+
+HOST                 STATUS        HSTS   CSP   XFO   TLS DAYS   TECH STACK
+----                 ------        ----   ---   ---   --------   ----------
+example.com          200           ✓      ✓     ✓     312d       Nginx
+www.example.com      200           ✓      ✗     ✓     312d       Nginx
+mail.example.com     301           ✗      ✗     ✗     98d        Apache
+legacy.example.com   UNREACHABLE   -      -     -     -          -
 ```
 
-## Project structure
+## Project layout
 
-```
+```text
 assetwatch/
-├── cmd/
-│   └── root.go              # CLI commands and flags (cobra)
-├── pkg/
-│   ├── dns_enum/            # Passive subdomain discovery via crt.sh
-│   ├── http_inspector/      # HTTP probing, security headers, TLS audit
-│   ├── tech_detector/       # Technology fingerprinting
-│   └── reporter/            # JSON, CSV, and table output
+├── cmd/               # Cobra CLI commands and flags
 ├── internal/
-│   └── orchestrator/        # Audit pipeline controller
-├── go.mod
-└── README.md
+│   └── orchestrator/  # Pipeline controller
+├── pkg/
+│   ├── dns_enum/      # Passive subdomain discovery via crt.sh
+│   ├── http_inspector/# HTTP/HTTPS probing, security headers, TLS checks
+│   ├── tech_detector/ # Header, cookie, and HTML fingerprinting
+│   └── reporter/      # Table, JSON, and CSV output
+├── main.go
+└── go.mod
 ```
 
-## Architecture
+## Note
 
-```
-assetwatch audit -d example.com
-         │
-         ▼
-   orchestrator.Run()
-         │
-   ┌─────┴──────────────────────────────────┐
-   │                                         │
-   ▼                                         │
-dns_enum.Enumerate()          (passive — no target traffic)
-   │  crt.sh JSON API
-   │  dedup + normalise
-   │  → []string subdomains
-   │                                         │
-   ▼                                         │
-http_inspector.InspectAll()   (N goroutine workers)
-   │  HTTP/HTTPS probe
-   │  TLS cert check
-   │  Security headers
-   │  → []HostResult
-   │                                         │
-   ▼                                         │
-tech_detector.Detect()        (per-result)   │
-   │  Header fingerprinting                  │
-   │  → []string technologies                │
-   │                                         │
-   ▼                                         │
-reporter.Report{}             ◄──────────────┘
-   │
-   ├── PrintTable() → stdout
-   ├── WriteJSON()  → file
-   └── WriteCSV()   → file
-```
-
-## Security note
-
-AssetWatch performs **passive** subdomain discovery using public Certificate Transparency logs. The HTTP inspection phase **does** send probes to discovered hosts — ensure you have authorisation to scan the target domain before use.
+Subdomain discovery is passive (crt.sh), while HTTP inspection sends direct requests to discovered hosts. Only scan domains you are authorized to test.
 
 ## License
 
