@@ -15,16 +15,21 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/13cast/assetwatch/internal/orchestrator"
+	"github.com/13cast/assetwatch/pkg/diff"
+	"github.com/13cast/assetwatch/pkg/reporter"
 )
 
 // Global flags shared across commands.
 var (
-	flagDomain  string
-	flagWorkers int
-	flagTimeout time.Duration
-	flagJSON    string
-	flagCSV     string
-	flagVerbose bool
+	flagDomain           string
+	flagWorkers          int
+	flagTimeout          time.Duration
+	flagJSON             string
+	flagCSV              string
+	flagVerbose          bool
+	flagBaseline         string
+	flagFailOnChange     bool
+	flagFailOnRegression bool
 )
 
 // rootCmd is the base command. Without a subcommand it prints help and banner.
@@ -62,6 +67,9 @@ func init() {
 	auditCmd.Flags().StringVar(&flagJSON, "json", "", "Path to save the JSON report (e.g. report.json)")
 	auditCmd.Flags().StringVar(&flagCSV, "csv", "", "Path to save the CSV report (e.g. report.csv)")
 	auditCmd.Flags().BoolVarP(&flagVerbose, "verbose", "v", false, "Print verbose progress to stderr")
+	auditCmd.Flags().StringVar(&flagBaseline, "baseline", "", "Path to previous JSON report to compare against")
+	auditCmd.Flags().BoolVar(&flagFailOnChange, "fail-on-change", false, "Exit with code 1 if any changes are detected against baseline")
+	auditCmd.Flags().BoolVar(&flagFailOnRegression, "fail-on-regression", false, "Exit with code 1 if security or availability regressions are detected")
 
 	if err := auditCmd.MarkFlagRequired("domain"); err != nil {
 		panic(err)
@@ -87,6 +95,14 @@ func runAudit(cmd *cobra.Command, _ []string) error {
 	}
 	if flagTimeout < time.Second {
 		return errors.New("--timeout must be >= 1s")
+	}
+	if (flagFailOnChange || flagFailOnRegression) && flagBaseline == "" {
+		return errors.New("--fail-on-change and --fail-on-regression require --baseline")
+	}
+
+	baseline, err := loadOptionalBaseline(flagBaseline)
+	if err != nil {
+		return err
 	}
 
 	domain, err := sanitizeDomain(flagDomain)
@@ -115,7 +131,21 @@ func runAudit(cmd *cobra.Command, _ []string) error {
 	}
 
 	report.PrintTable(os.Stdout)
+
+	if baseline != nil {
+		diffRes := diff.Compare(baseline, report)
+		diffRes.Print(os.Stdout)
+		return checkDiffExit(diffRes, flagFailOnChange, flagFailOnRegression)
+	}
+
 	return nil
+}
+
+func loadOptionalBaseline(path string) (*reporter.Report, error) {
+	if path == "" {
+		return nil, nil
+	}
+	return diff.LoadReport(path)
 }
 
 // sanitizeDomain cleans and validates the user-supplied domain string.
