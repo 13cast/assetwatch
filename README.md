@@ -9,6 +9,7 @@ CLI tool in Go for passive subdomain discovery, HTTP security header auditing, a
 - Security header checks (`Strict-Transport-Security`, `Content-Security-Policy`, `X-Frame-Options`, `X-Content-Type-Options`)
 - TLS certificate validation and days-to-expiry reporting
 - Basic technology fingerprinting from response headers, cookies, and HTML meta tags
+- Baseline comparison (`--baseline` / `diff`) to detect new/removed hosts and security regressions
 - Terminal table, JSON, and CSV output
 
 ## Installation
@@ -53,7 +54,16 @@ assetwatch audit -d example.com \
 | `--timeout` | `8s` | Per-host HTTP request timeout |
 | `--json` | | Save JSON report to this path |
 | `--csv` | | Save CSV report to this path |
+| `--baseline` | | Previous JSON report to compare against |
+| `--fail-on-change` | `false` | Exit with code 1 if any changes are detected |
+| `--fail-on-regression` | `false` | Exit with code 1 if security/availability regressions are detected |
 | `-v, --verbose` | `false` | Print progress logs to stderr |
+
+### Compare two saved reports
+
+```bash
+assetwatch diff old_report.json new_report.json --fail-on-regression
+```
 
 ## Example output
 
@@ -79,7 +89,8 @@ assetwatch/
 │   ├── dns_enum/      # Passive subdomain discovery via crt.sh
 │   ├── http_inspector/# HTTP/HTTPS probing, security headers, TLS checks
 │   ├── tech_detector/ # Header, cookie, and HTML fingerprinting
-│   └── reporter/      # Table, JSON, and CSV output
+│   ├── reporter/      # Table, JSON, and CSV output
+│   └── diff/          # Baseline comparison and regression detection
 ├── main.go
 └── go.mod
 ```
