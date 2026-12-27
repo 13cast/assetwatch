@@ -11,8 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
+	"unicode/utf8"
 
 	"github.com/fatih/color"
 
@@ -21,10 +21,10 @@ import (
 
 // Report aggregates all audit results for a root domain.
 type Report struct {
-	Domain     string                          `json:"domain"`
-	ScanTime   time.Time                       `json:"scan_time"`
-	TotalHosts int                             `json:"total_hosts"`
-	Reachable  int                             `json:"reachable"`
+	Domain     string                           `json:"domain"`
+	ScanTime   time.Time                        `json:"scan_time"`
+	TotalHosts int                              `json:"total_hosts"`
+	Reachable  int                              `json:"reachable"`
 	Results    []http_inspector.HostAuditResult `json:"results"`
 }
 
@@ -50,7 +50,29 @@ func NewReport(domain string, results []http_inspector.HostAuditResult) *Report 
 	}
 }
 
+type cell struct {
+	text  string
+	paint func(string, ...any) string
+}
+
+func plainCell(text string) cell {
+	return cell{text: text}
+}
+
+func (c cell) render(width int) string {
+	pad := width - utf8.RuneCountInString(c.text)
+	if pad < 0 {
+		pad = 0
+	}
+	rendered := c.text
+	if c.paint != nil {
+		rendered = c.paint(c.text)
+	}
+	return rendered + strings.Repeat(" ", pad)
+}
+
 // PrintTable formats the results into an aligned, colorised terminal table.
+// Column widths are computed on visible runes so ANSI color codes never skew alignment.
 func (r *Report) PrintTable(w io.Writer) {
 	fmt.Fprintf(w, "\n%s %s (%d hosts discovered, %d active)\n\n",
 		color.New(color.FgCyan, color.Bold).Sprint("AUDIT REPORT:"),
@@ -59,40 +81,70 @@ func (r *Report) PrintTable(w io.Writer) {
 		r.Reachable,
 	)
 
-	tw := tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
-	defer tw.Flush()
+	const gap = "   "
+	headers := []string{"HOST", "STATUS", "HSTS", "CSP", "XFO", "TLS DAYS", "TECH STACK"}
+	dividers := []string{"----", "------", "----", "---", "---", "--------", "----------"}
 
-	header := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s",
-		"HOST", "STATUS", "HSTS", "CSP", "XFO", "TLS DAYS", "TECH STACK",
-	)
-	fmt.Fprintln(tw, color.New(color.Bold).Sprint(header))
+	widths := make([]int, len(headers))
+	for i, h := range headers {
+		widths[i] = utf8.RuneCountInString(h)
+	}
 
-	divider := "----\t------\t----\t---\t---\t--------\t----------"
-	fmt.Fprintln(tw, divider)
-
+	rows := make([][]cell, 0, len(r.Results))
 	for _, res := range r.Results {
-		statusStr := formatStatus(res.StatusCode, res.Reachable)
-		hstsStr := formatHeader(res.SecurityHeaders.HSTS, res.Reachable)
-		cspStr := formatHeader(res.SecurityHeaders.CSP, res.Reachable)
-		xfoStr := formatHeader(res.SecurityHeaders.XFrameOptions, res.Reachable)
-		tlsStr := formatTLS(res.TLS, res.Reachable)
 		techStr := strings.Join(res.Technologies, ", ")
 		if techStr == "" {
 			techStr = "-"
 		}
-
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			res.Host,
-			statusStr,
-			hstsStr,
-			cspStr,
-			xfoStr,
-			tlsStr,
-			techStr,
-		)
+		row := []cell{
+			plainCell(res.Host),
+			statusCell(res.StatusCode, res.Reachable),
+			headerCell(res.SecurityHeaders.HSTS, res.Reachable),
+			headerCell(res.SecurityHeaders.CSP, res.Reachable),
+			headerCell(res.SecurityHeaders.XFrameOptions, res.Reachable),
+			tlsCell(res.TLS, res.Reachable),
+			plainCell(techStr),
+		}
+		for i, c := range row {
+			if l := utf8.RuneCountInString(c.text); l > widths[i] {
+				widths[i] = l
+			}
+		}
+		rows = append(rows, row)
 	}
 
-	fmt.Fprintln(tw)
+	bold := color.New(color.Bold).SprintFunc()
+	headerParts := make([]string, len(headers))
+	divParts := make([]string, len(dividers))
+	for i := range headers {
+		headerParts[i] = bold(padRight(headers[i], widths[i]))
+		divParts[i] = padRight(dividers[i], widths[i])
+	}
+	fmt.Fprintln(w, strings.Join(headerParts, gap))
+	fmt.Fprintln(w, strings.Join(divParts, gap))
+
+	for _, row := range rows {
+		parts := make([]string, len(row))
+		for i, c := range row {
+			if i == len(row)-1 {
+				// No trailing spaces needed on the last column.
+				parts[i] = c.render(0)
+			} else {
+				parts[i] = c.render(widths[i])
+			}
+		}
+		fmt.Fprintln(w, strings.Join(parts, gap))
+	}
+
+	fmt.Fprintln(w)
+}
+
+func padRight(s string, width int) string {
+	pad := width - utf8.RuneCountInString(s)
+	if pad <= 0 {
+		return s
+	}
+	return s + strings.Repeat(" ", pad)
 }
 
 // WriteJSON exports the report as indented JSON to the target file path.
@@ -158,45 +210,46 @@ func (r *Report) WriteCSV(filePath string) error {
 	return nil
 }
 
-func formatStatus(code int, reachable bool) string {
+func statusCell(code int, reachable bool) cell {
 	if !reachable {
-		return color.RedString("UNREACHABLE")
+		return cell{text: "UNREACHABLE", paint: color.RedString}
 	}
 	str := strconv.Itoa(code)
 	switch {
 	case code >= 200 && code < 300:
-		return color.GreenString(str)
+		return cell{text: str, paint: color.GreenString}
 	case code >= 300 && code < 400:
-		return color.CyanString(str)
+		return cell{text: str, paint: color.CyanString}
 	case code >= 400 && code < 500:
-		return color.YellowString(str)
+		return cell{text: str, paint: color.YellowString}
 	default:
-		return color.RedString(str)
+		return cell{text: str, paint: color.RedString}
 	}
 }
 
-func formatHeader(b bool, reachable bool) string {
+func headerCell(b bool, reachable bool) cell {
 	if !reachable {
-		return "-"
+		return plainCell("-")
 	}
 	if b {
-		return color.GreenString("✓")
+		return cell{text: "✓", paint: color.GreenString}
 	}
-	return color.RedString("✗")
+	return cell{text: "✗", paint: color.RedString}
 }
 
-func formatTLS(t http_inspector.TLSSummary, reachable bool) string {
+func tlsCell(t http_inspector.TLSSummary, reachable bool) cell {
 	if !reachable || t.Expiry.IsZero() {
-		return "-"
+		return plainCell("-")
 	}
 	if !t.Valid {
-		return color.RedString("INVALID")
+		return cell{text: "INVALID", paint: color.RedString}
 	}
 	if t.DaysLeft <= 0 {
-		return color.RedString("EXPIRED")
+		return cell{text: "EXPIRED", paint: color.RedString}
 	}
+	str := fmt.Sprintf("%dd", t.DaysLeft)
 	if t.DaysLeft < 14 {
-		return color.YellowString("%dd", t.DaysLeft)
+		return cell{text: str, paint: color.YellowString}
 	}
-	return color.GreenString("%dd", t.DaysLeft)
+	return cell{text: str, paint: color.GreenString}
 }
