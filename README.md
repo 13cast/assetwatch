@@ -2,6 +2,8 @@
 
 CLI tool in Go for passive subdomain discovery, HTTP security header auditing, and TLS certificate monitoring.
 
+![AssetWatch CLI output](docs/preview.png)
+
 ## Features
 
 - Passive subdomain enumeration via [crt.sh](https://crt.sh) Certificate Transparency logs (with retry/fallback handling)
