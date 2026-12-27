@@ -84,3 +84,22 @@ func TestEnumerate_MockServer(t *testing.T) {
 		t.Errorf("got %v, want %v", res.Subdomains, want)
 	}
 }
+
+func TestFetchHackerTarget(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("api.example.com,93.184.216.34\nwww.example.com,93.184.216.34\nunrelated.org,1.2.3.4\n"))
+	}))
+	defer srv.Close()
+
+	enum := New(WithFallbackBaseURL(srv.URL), WithTimeout(2*time.Second))
+	got, err := enum.fetchHackerTarget(context.Background(), "example.com")
+	if err != nil {
+		t.Fatalf("fetchHackerTarget returned error: %v", err)
+	}
+
+	want := []string{"api.example.com", "www.example.com"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}

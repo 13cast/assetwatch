@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"sort"
@@ -17,11 +18,13 @@ import (
 )
 
 const (
-	crtShBaseURL   = "https://crt.sh"
-	apiQueryFmt    = "%s/?q=%%25.%s&output=json" // %25 → URL-encoded '%'
-	apiQueryAlt    = "%s/?q=%s&output=json"      // query root domain directly
-	defaultTimeout = 30 * time.Second
-	maxRetries     = 3
+	crtShBaseURL        = "https://crt.sh"
+	hackerTargetBaseURL = "https://api.hackertarget.com"
+	apiQueryFmt         = "%s/?q=%%25.%s&output=json" // %25 → URL-encoded '%'
+	apiQueryAlt         = "%s/?q=%s&output=json"      // query root domain directly
+	hackerTargetFmt     = "%s/hostsearch/?q=%s"
+	defaultTimeout      = 30 * time.Second
+	maxRetries          = 3
 )
 
 // crtShEntry represents a single record returned by the crt.sh JSON API.
@@ -38,10 +41,11 @@ type Result struct {
 
 // Enumerator carries the HTTP client and options used for all crt.sh requests.
 type Enumerator struct {
-	client  *http.Client
-	baseURL string
-	verbose bool
-	logf    func(format string, args ...any)
+	client          *http.Client
+	baseURL         string
+	fallbackBaseURL string
+	verbose         bool
+	logf            func(format string, args ...any)
 }
 
 // Option is a functional option for configuring an Enumerator.
@@ -61,6 +65,13 @@ func WithBaseURL(u string) Option {
 	}
 }
 
+// WithFallbackBaseURL overrides the HackerTarget fallback base URL (useful for testing).
+func WithFallbackBaseURL(u string) Option {
+	return func(e *Enumerator) {
+		e.fallbackBaseURL = strings.TrimRight(u, "/")
+	}
+}
+
 // WithVerboseLogger attaches a log function that is called for progress messages.
 func WithVerboseLogger(logf func(format string, args ...any)) Option {
 	return func(e *Enumerator) {
@@ -76,8 +87,9 @@ func New(opts ...Option) *Enumerator {
 		client: &http.Client{
 			Timeout: defaultTimeout,
 		},
-		baseURL: crtShBaseURL,
-		logf:    func(string, ...any) {},
+		baseURL:         crtShBaseURL,
+		fallbackBaseURL: hackerTargetBaseURL,
+		logf:            func(string, ...any) {},
 	}
 	for _, o := range opts {
 		o(e)
@@ -97,10 +109,22 @@ func (e *Enumerator) Enumerate(ctx context.Context, rootDomain string) (*Result,
 
 	entries, err := e.fetchWithRetry(ctx, rootDomain)
 	if err != nil {
-		e.logf("[dns_enum] warning: crt.sh unavailable (%v), falling back to root domain", err)
+		e.logf("[dns_enum] crt.sh unavailable (%v), trying HackerTarget fallback...", err)
+		fallbackSubs, fbErr := e.fetchHackerTarget(ctx, rootDomain)
+		if fbErr != nil {
+			e.logf("[dns_enum] fallback also failed (%v), using root domain only", fbErr)
+			return &Result{
+				RootDomain: rootDomain,
+				Subdomains: []string{rootDomain},
+			}, nil
+		}
+		if len(fallbackSubs) == 0 {
+			fallbackSubs = []string{rootDomain}
+		}
+		e.logf("[dns_enum] found %d unique subdomains via fallback", len(fallbackSubs))
 		return &Result{
 			RootDomain: rootDomain,
-			Subdomains: []string{rootDomain},
+			Subdomains: fallbackSubs,
 		}, nil
 	}
 
@@ -176,6 +200,41 @@ func (e *Enumerator) fetchCrtShURL(ctx context.Context, rawURL string) ([]crtShE
 	}
 
 	return entries, nil
+}
+
+func (e *Enumerator) fetchHackerTarget(ctx context.Context, domain string) ([]string, error) {
+	rawURL := fmt.Sprintf(hackerTargetFmt, e.fallbackBaseURL, url.QueryEscape(domain))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("building fallback request: %w", err)
+	}
+	req.Header.Set("User-Agent", "AssetWatch/1.0 (+https://github.com/13cast/assetwatch)")
+
+	resp, err := e.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("HTTP GET: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("unexpected HTTP status %d", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
+	if err != nil {
+		return nil, fmt.Errorf("reading fallback body: %w", err)
+	}
+
+	var entries []crtShEntry
+	for _, line := range strings.Split(string(body), "\n") {
+		host, _, _ := strings.Cut(line, ",")
+		host = strings.TrimSpace(host)
+		if host != "" {
+			entries = append(entries, crtShEntry{NameValue: host})
+		}
+	}
+
+	return deduplicateAndFilter(entries, domain), nil
 }
 
 // deduplicateAndFilter expands multi-value NameValue fields, normalises each
